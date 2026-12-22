@@ -37,11 +37,29 @@ export interface ServerApplyResult {
   error?: string;
 }
 
+export interface ClientAuthState {
+  authenticated: boolean;
+  role: "coordinator" | "viewer" | null;
+  isCoordinator: boolean;
+  emailVerified: boolean;
+  user: {
+    id?: string;
+    email: string;
+    name?: string | null;
+    emailVerified: boolean;
+  } | null;
+}
+
 interface StateApiResponse {
   ok: boolean;
   error?: string;
+  authenticated?: boolean;
+  role?: "coordinator" | "viewer" | null;
+  isCoordinator?: boolean;
+  emailVerified?: boolean;
+  user?: ClientAuthState["user"];
   config: TimetableConfig;
-  configVersion: number;
+  configVersion: number | null;
   faculty: Faculty[];
   rooms: Room[];
   classes: Array<{ id: string; name: string }>;
@@ -54,10 +72,11 @@ interface StateApiResponse {
 
 interface AppStateContextValue {
   state: AppState;
+  auth: ClientAuthState;
   hydrated: boolean;
   loading: boolean;
   error: string | null;
-  configVersion: number;
+  configVersion: number | null;
   faculty: readonly Faculty[];
   rooms: readonly Room[];
   config: TimetableConfig;
@@ -71,6 +90,7 @@ interface AppStateContextValue {
   refreshState: () => Promise<void>;
   applyProposalOption: (optionId: string) => Promise<ServerApplyResult>;
   resetDemo: () => Promise<ServerApplyResult>;
+  signOut: () => Promise<void>;
 }
 
 const EMPTY_STATE: AppState = {
@@ -82,14 +102,23 @@ const EMPTY_STATE: AppState = {
   lastUpdatedAt: new Date(0).toISOString(),
 };
 
+const EMPTY_AUTH: ClientAuthState = {
+  authenticated: false,
+  role: null,
+  isCoordinator: false,
+  emailVerified: false,
+  user: null,
+};
+
 const AppStateContext = createContext<AppStateContextValue | null>(null);
 
 export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<AppState>(EMPTY_STATE);
+  const [auth, setAuth] = useState<ClientAuthState>(EMPTY_AUTH);
   const [faculty, setFaculty] = useState<readonly Faculty[]>([]);
   const [rooms, setRooms] = useState<readonly Room[]>([]);
   const [config, setConfig] = useState<TimetableConfig>(TIMETABLE_CONFIG);
-  const [configVersion, setConfigVersion] = useState<number>(1);
+  const [configVersion, setConfigVersion] = useState<number | null>(null);
   const [serverValidation, setServerValidation] =
     useState<ValidationResult | null>(null);
   const [hydrated, setHydrated] = useState(false);
@@ -126,10 +155,17 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         history: json.history,
         lastUpdatedAt: new Date().toISOString(),
       });
+      setAuth({
+        authenticated: Boolean(json.authenticated),
+        role: json.role ?? null,
+        isCoordinator: Boolean(json.isCoordinator),
+        emailVerified: Boolean(json.emailVerified),
+        user: json.user ?? null,
+      });
       setFaculty(json.faculty);
       setRooms(json.rooms);
       setConfig(json.config);
-      setConfigVersion(json.configVersion);
+      setConfigVersion(json.configVersion ?? null);
       setServerValidation(json.validation);
       setHydrated(true);
     } catch (err) {
@@ -275,9 +311,22 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     }
   }, [refreshState]);
 
+  const signOut = useCallback(async () => {
+    try {
+      await fetch("/api/auth/sign-out", {
+        method: "POST",
+        credentials: "include",
+      });
+    } finally {
+      setAuth(EMPTY_AUTH);
+      await refreshState();
+    }
+  }, [refreshState]);
+
   const value = useMemo<AppStateContextValue>(
     () => ({
       state,
+      auth,
       hydrated,
       loading,
       error,
@@ -295,9 +344,11 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       refreshState,
       applyProposalOption,
       resetDemo,
+      signOut,
     }),
     [
       state,
+      auth,
       hydrated,
       loading,
       error,
@@ -315,6 +366,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       refreshState,
       applyProposalOption,
       resetDemo,
+      signOut,
     ]
   );
 

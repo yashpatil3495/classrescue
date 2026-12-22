@@ -28,8 +28,8 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const blocked = requireWriteAccess();
-  if (blocked) return blocked;
+  const auth = await requireWriteAccess(request);
+  if (!auth.ok) return auth.response;
 
   const body = await parseJsonBody(request);
   if (!body.ok) return body.response;

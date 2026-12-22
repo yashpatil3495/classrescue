@@ -1,9 +1,12 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { handleApiError } from "@/lib/api-guard";
+import { handleApiError, requireReadAccess } from "@/lib/api-guard";
 import { mapHistory } from "@/lib/repo";
 
 export async function GET(request: Request) {
+  const auth = await requireReadAccess(request);
+  if (!auth.ok) return auth.response;
+
   try {
     const { searchParams } = new URL(request.url);
     const rawLimit = Number(searchParams.get("limit") ?? "100");

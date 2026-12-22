@@ -23,9 +23,9 @@ function classIdFromName(className: string): string {
  * Coordinator Demo Reset: atomically restores seed timetable, deactivates active
  * disruptions/notices, increments config version, and logs a DEMO_RESET entry.
  */
-export async function POST() {
-  const blocked = requireWriteAccess();
-  if (blocked) return blocked;
+export async function POST(request: Request) {
+  const auth = await requireWriteAccess(request);
+  if (!auth.ok) return auth.response;
 
   try {
     await prisma.$transaction(
@@ -192,6 +192,7 @@ export async function POST() {
         await tx.activityHistory.create({
           data: {
             type: HistoryEventType.DEMO_RESET,
+            actorUserId: auth.session.user.id,
             affectedCount: 0,
             resolvedCount: 0,
             unresolvedCount: 0,

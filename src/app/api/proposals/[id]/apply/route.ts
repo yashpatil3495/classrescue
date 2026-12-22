@@ -11,9 +11,9 @@ interface RouteContext {
  * Atomically applies a persisted ProposalOption (where [id] is the ProposalOption.id).
  * Refused with 403 in production until coordinator login is wired in Step 4.
  */
-export async function POST(_request: Request, context: RouteContext) {
-  const blocked = requireWriteAccess();
-  if (blocked) return blocked;
+export async function POST(request: Request, context: RouteContext) {
+  const auth = await requireWriteAccess(request);
+  if (!auth.ok) return auth.response;
 
   const { id } = await context.params;
   if (!id || id.length > 64) {
@@ -24,7 +24,9 @@ export async function POST(_request: Request, context: RouteContext) {
   }
 
   try {
-    const result = await applyProposalOption(prisma, id);
+    const result = await applyProposalOption(prisma, id, {
+      actorUserId: auth.session.user.id,
+    });
     return NextResponse.json({ ok: true, data: result }, { status: 200 });
   } catch (err) {
     if (err instanceof ApplyHttpError) {

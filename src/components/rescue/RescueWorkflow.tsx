@@ -42,7 +42,8 @@ export function RescueWorkflow({
   compact = false,
   onApplied,
 }: RescueWorkflowProps) {
-  const { getFacultyName, getRoomName, applyProposalOption } = useAppState();
+  const { auth, getFacultyName, getRoomName, applyProposalOption } =
+    useAppState();
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [applying, setApplying] = useState(false);
@@ -196,6 +197,24 @@ export function RescueWorkflow({
             />
           )}
         </div>
+
+        {!auth.isCoordinator && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+            <span>
+              {auth.authenticated
+                ? !auth.emailVerified
+                  ? "Signed in as a viewer (email unverified). Verify your email if you are an authorized coordinator."
+                  : "Signed in as a viewer (read-only). Only verified coordinator emails can report disruptions or apply changes."
+                : "Sign in as a verified coordinator to report disruptions and apply changes."}
+            </span>
+            <Link
+              href="/login"
+              className="font-semibold text-amber-950 underline hover:no-underline"
+            >
+              {auth.authenticated ? "Manage account" : "Sign In"}
+            </Link>
+          </div>
+        )}
 
         <form onSubmit={handleSubmit} className="mt-4">
           <label htmlFor="disruption-input" className="sr-only">

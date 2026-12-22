@@ -1,6 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { requireWriteAccess } from "../src/lib/api-guard";
+import { setSessionResolverForTesting } from "../src/lib/auth";
 import {
   classCreateSchema,
   disruptionCreateSchema,
@@ -64,94 +65,122 @@ function makeJsonReq(body: unknown, method = "POST"): Request {
   });
 }
 
-describe("Step 2: API validation schemas & production write-API guard", () => {
-  it("requireWriteAccess blocks writes with 403 in production and allows in dev/test", () => {
-    withEnv({ NODE_ENV: "production" }, () => {
-      const blocked = requireWriteAccess();
-      assert.ok(blocked);
-      assert.equal(blocked.status, 403);
-    });
+describe("Step 2/4: API validation schemas & coordinator write-API guard", () => {
+  it("requireWriteAccess blocks unauthenticated writes (401) and allows verified coordinator", async () => {
+    await withEnv({ COORDINATOR_EMAILS: "coord@college.edu" }, async () => {
+      try {
+        setSessionResolverForTesting(async () => null);
+        const blocked = await requireWriteAccess(makeJsonReq({ name: "Test" }));
+        assert.equal(blocked.ok, false);
+        assert.equal(blocked.response.status, 401);
 
-    withEnv({ NODE_ENV: "development" }, () => {
-      assert.equal(requireWriteAccess(), null);
-    });
-  });
-
-  it("all write API route handlers return 403 in production before touching DB", async () => {
-    await withEnv({ NODE_ENV: "production" }, async () => {
-      const checks = [
-        postFaculty(makeJsonReq({ name: "Test" })),
-        patchFaculty(makeJsonReq({ name: "Test" }, "PATCH"), {
-          params: Promise.resolve({ id: "patil" }),
-        }),
-        deleteFaculty(new Request("http://localhost:3000/api/faculty/patil", { method: "DELETE" }), {
-          params: Promise.resolve({ id: "patil" }),
-        }),
-        postRoom(makeJsonReq({ name: "404", kind: "classroom" })),
-        postClass(makeJsonReq({ name: "TY-A" })),
-        postLecture(
-          makeJsonReq({
-            className: "SY-A",
-            subject: "OS",
-            requiresLab: false,
-            startTime: 600,
-            endTime: 660,
-            facultyId: "patil",
-            roomId: "room-301",
-          })
-        ),
-        postProposal(makeJsonReq({ message: "Patil sir is on leave after 11" })),
-        postApplyProposal(new Request("http://localhost:3000/api/proposals/opt-1/apply", { method: "POST" }), {
-          params: Promise.resolve({ id: "opt-1" }),
-        }),
-        postDemoReset(),
-        postParse(makeJsonReq({ message: "Patil sir is absent" })),
-      ];
-
-      for (const promise of checks) {
-        const res = await promise;
-        assert.equal(res.status, 403);
-        const json = (await res.json()) as { ok: boolean; error: string };
-        assert.equal(json.ok, false);
-        assert.match(json.error, /step 4/i);
+        setSessionResolverForTesting(async () => ({
+          user: { id: "c1", email: "coord@college.edu", emailVerified: true },
+          sessionId: "s1",
+          expiresAt: null,
+        }));
+        const allowed = await requireWriteAccess(makeJsonReq({ name: "Test" }));
+        assert.equal(allowed.ok, true);
+      } finally {
+        setSessionResolverForTesting(null);
       }
     });
   });
 
-  it("route handlers reject malformed JSON and invalid Zod input with 400", async () => {
-    await withEnv({ NODE_ENV: "development" }, async () => {
-      const badJsonRes = await postFaculty(
-        new Request("http://localhost:3000/api/faculty", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: "{not json",
-        })
-      );
-      assert.equal(badJsonRes.status, 400);
+  it("all write API route handlers return 401 when logged out before touching DB", async () => {
+    await withEnv({ COORDINATOR_EMAILS: "coord@college.edu" }, async () => {
+      setSessionResolverForTesting(async () => null);
+      try {
+        const checks = [
+          postFaculty(makeJsonReq({ name: "Test" })),
+          patchFaculty(makeJsonReq({ name: "Test" }, "PATCH"), {
+            params: Promise.resolve({ id: "patil" }),
+          }),
+          deleteFaculty(
+            new Request("http://localhost:3000/api/faculty/patil", {
+              method: "DELETE",
+            }),
+            { params: Promise.resolve({ id: "patil" }) }
+          ),
+          postRoom(makeJsonReq({ name: "404", kind: "classroom" })),
+          postClass(makeJsonReq({ name: "TY-A" })),
+          postLecture(
+            makeJsonReq({
+              className: "SY-A",
+              subject: "OS",
+              requiresLab: false,
+              startTime: 600,
+              endTime: 660,
+              facultyId: "patil",
+              roomId: "room-301",
+            })
+          ),
+          postProposal(makeJsonReq({ message: "Patil sir is on leave after 11" })),
+          postApplyProposal(
+            new Request("http://localhost:3000/api/proposals/opt-1/apply", {
+              method: "POST",
+            }),
+            { params: Promise.resolve({ id: "opt-1" }) }
+          ),
+          postDemoReset(makeJsonReq({})),
+          postParse(makeJsonReq({ message: "Patil sir is absent" })),
+        ];
 
-      const badWindowRes = await postLecture(
-        makeJsonReq({
-          className: "SY-A",
-          subject: "DSA",
-          requiresLab: false,
-          startTime: 720,
-          endTime: 660,
-          facultyId: "patil",
-          roomId: "room-301",
-        })
-      );
-      assert.equal(badWindowRes.status, 400);
-      const body = (await badWindowRes.json()) as {
-        ok: boolean;
-        issues: Array<{ path: string; message: string }>;
-      };
-      assert.equal(body.ok, false);
-      assert.ok(body.issues.length > 0);
+        for (const promise of checks) {
+          const res = await promise;
+          assert.equal(res.status, 401);
+          const json = (await res.json()) as { ok: boolean; error: string };
+          assert.equal(json.ok, false);
+        }
+      } finally {
+        setSessionResolverForTesting(null);
+      }
+    });
+  });
 
-      const longMsgRes = await postParse(
-        makeJsonReq({ message: "x".repeat(501) })
-      );
-      assert.equal(longMsgRes.status, 400);
+  it("route handlers reject malformed JSON and invalid Zod input with 400 when authorized", async () => {
+    await withEnv({ COORDINATOR_EMAILS: "coord@college.edu" }, async () => {
+      setSessionResolverForTesting(async () => ({
+        user: { id: "c1", email: "coord@college.edu", emailVerified: true },
+        sessionId: "s1",
+        expiresAt: null,
+      }));
+      try {
+        const badJsonRes = await postFaculty(
+          new Request("http://localhost:3000/api/faculty", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: "{not json",
+          })
+        );
+        assert.equal(badJsonRes.status, 400);
+
+        const badWindowRes = await postLecture(
+          makeJsonReq({
+            className: "SY-A",
+            subject: "DSA",
+            requiresLab: false,
+            startTime: 720,
+            endTime: 660,
+            facultyId: "patil",
+            roomId: "room-301",
+          })
+        );
+        assert.equal(badWindowRes.status, 400);
+        const body = (await badWindowRes.json()) as {
+          ok: boolean;
+          issues: Array<{ path: string; message: string }>;
+        };
+        assert.equal(body.ok, false);
+        assert.ok(body.issues.length > 0);
+
+        const longMsgRes = await postParse(
+          makeJsonReq({ message: "x".repeat(501) })
+        );
+        assert.equal(longMsgRes.status, 400);
+      } finally {
+        setSessionResolverForTesting(null);
+      }
     });
   });
 

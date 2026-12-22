@@ -10,6 +10,8 @@ import {
   History,
   LayoutDashboard,
   Loader2,
+  LogIn,
+  LogOut,
   Megaphone,
   Menu,
   RefreshCw,
@@ -42,9 +44,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const {
     metrics,
     state,
+    auth,
     aiStatus,
     resetDemo,
     refreshState,
+    signOut,
     hydrated,
     loading,
     error,
@@ -156,14 +160,48 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setResetOpen(true)}
-          className="flex w-full items-center justify-center gap-2 rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-xs font-medium text-slate-200 transition-colors hover:bg-white/10 hover:text-white cursor-pointer"
-        >
-          <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-          Reset Demo
-        </button>
+        {auth.authenticated && auth.user ? (
+          <div className="rounded-lg bg-[#13253e] px-3 py-2.5 text-xs">
+            <div className="truncate font-medium text-white">
+              {auth.user.name ?? auth.user.email}
+            </div>
+            <div className="truncate text-[11px] text-slate-400">
+              {auth.isCoordinator
+                ? "Verified coordinator"
+                : !auth.emailVerified
+                ? "Viewer · email unverified"
+                : "Viewer (read-only)"}
+            </div>
+            <button
+              type="button"
+              onClick={() => void signOut()}
+              className="mt-2 inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-300 hover:text-white cursor-pointer"
+            >
+              <LogOut className="h-3 w-3" aria-hidden="true" />
+              Sign Out
+            </button>
+          </div>
+        ) : (
+          <Link
+            href="/login"
+            onClick={() => setMobileOpen(false)}
+            className="flex w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-3 py-2 text-xs font-medium text-white transition-colors hover:bg-blue-700"
+          >
+            <LogIn className="h-3.5 w-3.5" aria-hidden="true" />
+            Sign In / Sign Up
+          </Link>
+        )}
+
+        {auth.isCoordinator && (
+          <button
+            type="button"
+            onClick={() => setResetOpen(true)}
+            className="flex w-full items-center justify-center gap-2 rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-xs font-medium text-slate-200 transition-colors hover:bg-white/10 hover:text-white cursor-pointer"
+          >
+            <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+            Reset Demo
+          </button>
+        )}
       </div>
     </div>
   );
@@ -253,14 +291,24 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </div>
             )}
 
-            <button
-              type="button"
-              onClick={() => setResetOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#d4d0c8] bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-stone-50 hover:text-slate-900 cursor-pointer"
-            >
-              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-              <span className="hidden sm:inline">Reset Demo</span>
-            </button>
+            {auth.isCoordinator ? (
+              <button
+                type="button"
+                onClick={() => setResetOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#d4d0c8] bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-stone-50 hover:text-slate-900 cursor-pointer"
+              >
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                <span className="hidden sm:inline">Reset Demo</span>
+              </button>
+            ) : (
+              <Link
+                href="/login"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#d4d0c8] bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-stone-50 hover:text-slate-900"
+              >
+                <LogIn className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Sign In</span>
+              </Link>
+            )}
           </div>
         </header>
 

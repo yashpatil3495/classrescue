@@ -1,24 +1,30 @@
 import { NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import type { ZodError } from "zod";
+import {
+  requireCoordinator,
+  requireCoordinatorWrite,
+  type CoordinatorGuardResult,
+} from "@/lib/auth";
 
 /**
- * Guards every write API route (POST / PATCH / DELETE).
- * Until coordinator authentication (Neon Auth) is wired in Step 4,
- * ALL write APIs are refused in production with HTTP 403.
+ * Guards every write API route (POST / PATCH / DELETE):
+ * Requires same-origin request + verified Neon Auth email in COORDINATOR_EMAILS.
  */
-export function requireWriteAccess(): NextResponse | null {
-  if (process.env.NODE_ENV === "production") {
-    return NextResponse.json(
-      {
-        ok: false,
-        error:
-          "Write APIs are disabled in production until coordinator login is enabled (Step 4).",
-      },
-      { status: 403 }
-    );
-  }
-  return null;
+export async function requireWriteAccess(
+  request: Request
+): Promise<CoordinatorGuardResult> {
+  return requireCoordinatorWrite(request);
+}
+
+/**
+ * Guards private coordinator read routes (GET history, proposals, disruptions):
+ * Requires verified Neon Auth email in COORDINATOR_EMAILS.
+ */
+export async function requireReadAccess(
+  request: Request
+): Promise<CoordinatorGuardResult> {
+  return requireCoordinator(request);
 }
 
 export async function parseJsonBody(

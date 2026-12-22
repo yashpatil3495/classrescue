@@ -7,35 +7,45 @@ import {
   parseJsonBody,
   requireWriteAccess,
 } from "@/lib/api-guard";
-import { mapRoom } from "@/lib/repo";
+import { getAuthSession, isVerifiedCoordinator } from "@/lib/auth";
+import { mapRoom, sanitizeRoom } from "@/lib/repo";
 import { roomUpdateSchema } from "@/lib/schemas";
 
 interface RouteContext {
   params: Promise<{ id: string }>;
 }
 
-export async function GET(_request: Request, context: RouteContext) {
+export async function GET(request: Request, context: RouteContext) {
   const { id } = await context.params;
   try {
-    const row = await prisma.room.findUnique({
-      where: { id },
-      include: { availabilityWindows: { orderBy: { startTime: "asc" } } },
-    });
+    const [session, row] = await Promise.all([
+      getAuthSession(request),
+      prisma.room.findUnique({
+        where: { id },
+        include: { availabilityWindows: { orderBy: { startTime: "asc" } } },
+      }),
+    ]);
     if (!row) {
       return NextResponse.json(
         { ok: false, error: "Room not found." },
         { status: 404 }
       );
     }
-    return NextResponse.json({ ok: true, data: mapRoom(row) });
+    const mapped = mapRoom(row);
+    const coordinator = isVerifiedCoordinator(session?.user);
+    const data = sanitizeRoom(mapped, coordinator);
+    return NextResponse.json(
+      { ok: true, data },
+      { headers: { "Cache-Control": "no-store" } }
+    );
   } catch (err) {
     return handleApiError(err);
   }
 }
 
 export async function PATCH(request: Request, context: RouteContext) {
-  const blocked = requireWriteAccess();
-  if (blocked) return blocked;
+  const auth = await requireWriteAccess(request);
+  if (!auth.ok) return auth.response;
 
   const { id } = await context.params;
   const body = await parseJsonBody(request);
@@ -87,9 +97,9 @@ export async function PATCH(request: Request, context: RouteContext) {
   }
 }
 
-export async function DELETE(_request: Request, context: RouteContext) {
-  const blocked = requireWriteAccess();
-  if (blocked) return blocked;
+export async function DELETE(request: Request, context: RouteContext) {
+  const auth = await requireWriteAccess(request);
+  if (!auth.ok) return auth.response;
 
   const { id } = await context.params;
   try {

@@ -5,6 +5,7 @@ import {
   formatZodError,
   handleApiError,
   parseJsonBody,
+  requireReadAccess,
   requireWriteAccess,
 } from "@/lib/api-guard";
 import { prisma } from "@/lib/db";
@@ -12,7 +13,10 @@ import { loadCatalogFromDb, mapDisruption } from "@/lib/repo";
 import { parseDisruptionRequestSchema } from "@/lib/schemas";
 import { generateRescueProposal } from "@/lib/scheduler";
 
-export async function GET() {
+export async function GET(request: Request) {
+  const auth = await requireReadAccess(request);
+  if (!auth.ok) return auth.response;
+
   try {
     const batches = await prisma.proposalBatch.findMany({
       include: {
@@ -37,8 +41,8 @@ export async function GET() {
  *   5. Persists inactive Disruption + ProposalBatch + ProposalOption in one transaction
  */
 export async function POST(request: Request) {
-  const blocked = requireWriteAccess();
-  if (blocked) return blocked;
+  const auth = await requireWriteAccess(request);
+  if (!auth.ok) return auth.response;
 
   const body = await parseJsonBody(request);
   if (!body.ok) return body.response;
@@ -115,6 +119,7 @@ export async function POST(request: Request) {
                 : ParseSource.FALLBACK,
             providerLabel: parseResult.providerLabel,
             isActive: false,
+            actorUserId: auth.session.user.id,
           },
         });
 

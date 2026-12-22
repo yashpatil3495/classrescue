@@ -34,8 +34,8 @@ export async function GET(_request: Request, context: RouteContext) {
 }
 
 export async function PATCH(request: Request, context: RouteContext) {
-  const blocked = requireWriteAccess();
-  if (blocked) return blocked;
+  const auth = await requireWriteAccess(request);
+  if (!auth.ok) return auth.response;
 
   const { id } = await context.params;
   const body = await parseJsonBody(request);
@@ -109,9 +109,9 @@ export async function PATCH(request: Request, context: RouteContext) {
   }
 }
 
-export async function DELETE(_request: Request, context: RouteContext) {
-  const blocked = requireWriteAccess();
-  if (blocked) return blocked;
+export async function DELETE(request: Request, context: RouteContext) {
+  const auth = await requireWriteAccess(request);
+  if (!auth.ok) return auth.response;
 
   const { id } = await context.params;
   try {

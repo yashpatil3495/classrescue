@@ -192,6 +192,29 @@ export interface DbCatalogSnapshot {
   history: ActivityHistoryEntry[];
 }
 
+export function sanitizeFaculty(faculty: Faculty, isCoordinator: boolean): Faculty {
+  if (isCoordinator) return faculty;
+  return {
+    id: faculty.id,
+    name: faculty.name,
+    aliases: [],
+    availabilityWindows: faculty.availabilityWindows,
+    isOriginallyScheduled: faculty.isOriginallyScheduled,
+  };
+}
+
+export function sanitizeRoom(room: Room, isCoordinator: boolean): Room {
+  if (isCoordinator) return room;
+  return {
+    id: room.id,
+    name: room.name,
+    kind: room.kind,
+    aliases: [],
+    availabilityWindows: room.availabilityWindows,
+    isOriginallyScheduled: room.isOriginallyScheduled,
+  };
+}
+
 export async function loadCatalogFromDb(): Promise<DbCatalogSnapshot> {
   const [
     configRow,

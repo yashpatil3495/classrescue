@@ -7,24 +7,35 @@ import {
   parseJsonBody,
   requireWriteAccess,
 } from "@/lib/api-guard";
-import { mapRoom } from "@/lib/repo";
+import { getAuthSession, isVerifiedCoordinator } from "@/lib/auth";
+import { mapRoom, sanitizeRoom } from "@/lib/repo";
 import { roomCreateSchema, toSlug } from "@/lib/schemas";
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
-    const rows = await prisma.room.findMany({
-      include: { availabilityWindows: { orderBy: { startTime: "asc" } } },
-      orderBy: { name: "asc" },
-    });
-    return NextResponse.json({ ok: true, data: rows.map(mapRoom) });
+    const [session, rows] = await Promise.all([
+      getAuthSession(request),
+      prisma.room.findMany({
+        include: { availabilityWindows: { orderBy: { startTime: "asc" } } },
+        orderBy: { name: "asc" },
+      }),
+    ]);
+    const coordinator = isVerifiedCoordinator(session?.user);
+    const data = rows
+      .map(mapRoom)
+      .map((r) => sanitizeRoom(r, coordinator));
+    return NextResponse.json(
+      { ok: true, data },
+      { headers: { "Cache-Control": "no-store" } }
+    );
   } catch (err) {
     return handleApiError(err);
   }
 }
 
 export async function POST(request: Request) {
-  const blocked = requireWriteAccess();
-  if (blocked) return blocked;
+  const auth = await requireWriteAccess(request);
+  if (!auth.ok) return auth.response;
 
   const body = await parseJsonBody(request);
   if (!body.ok) return body.response;
