@@ -1,0 +1,260 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+// Note: No User or Session tables are defined here.
+// Authentication uses Neon Auth (Google + email/password) wired in Step 4.
+// actorUserId columns store the external Neon Auth user ID as a nullable string.
+
+enum ResourceType {
+  FACULTY
+  ROOM
+}
+
+enum RoomKind {
+  CLASSROOM
+  LAB
+}
+
+enum LectureStatus {
+  UNCHANGED
+  CHANGED
+  UNRESOLVED
+}
+
+enum ParseSource {
+  AI
+  FALLBACK
+}
+
+enum NoticeStatus {
+  RESCHEDULED
+  SUBSTITUTE
+  ROOM_CHANGED
+  UPDATED
+  UNRESOLVED
+}
+
+enum HistoryEventType {
+  DISRUPTION_APPLIED
+  DISRUPTION_UNDONE
+  TIMETABLE_IMPORTED
+  DEMO_RESET
+}
+
+model TimetableConfig {
+  id                  String   @id @default("default")
+  name                String   @unique
+  dayStart            Int
+  dayEnd              Int
+  slotDurationMinutes Int
+  slotsJson           Json
+  /// Incremented atomically inside transactions when applying/undoing/importing fixes
+  version             Int      @default(1)
+  isActive            Boolean  @default(true)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+}
+
+model Faculty {
+  id                    String               @id
+  slug                  String               @unique
+  name                  String
+  aliases               String[]             @default([])
+  qualifiedSubjects     String[]             @default([])
+  isOriginallyScheduled Boolean              @default(false)
+  createdAt             DateTime             @default(now())
+  updatedAt             DateTime             @updatedAt
+  availabilityWindows   AvailabilityWindow[]
+  lectures              Lecture[]
+}
+
+model Room {
+  id                    String               @id
+  slug                  String               @unique
+  name                  String
+  kind                  RoomKind
+  aliases               String[]             @default([])
+  isOriginallyScheduled Boolean              @default(false)
+  createdAt             DateTime             @default(now())
+  updatedAt             DateTime             @updatedAt
+  availabilityWindows   AvailabilityWindow[]
+  lectures              Lecture[]
+}
+
+model StudentClass {
+  id        String    @id
+  name      String    @unique
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  lectures  Lecture[]
+}
+
+model AvailabilityWindow {
+  id           String       @id @default(cuid())
+  resourceType ResourceType
+  facultyId    String?
+  roomId       String?
+  startTime    Int
+  endTime      Int
+  /// Optional for future multi-day support; null in single-day MVP
+  dayOfWeek    Int?
+  createdAt    DateTime     @default(now())
+
+  faculty Faculty? @relation(fields: [facultyId], references: [id], onDelete: Cascade)
+  room    Room?    @relation(fields: [roomId], references: [id], onDelete: Cascade)
+
+  @@index([facultyId])
+  @@index([roomId])
+  @@index([resourceType, startTime, endTime])
+}
+
+model Disruption {
+  id            String       @id @default(cuid())
+  rawMessage    String
+  resourceType  ResourceType
+  resourceId    String
+  resourceName  String
+  startTime     Int
+  endTime       Int
+  reason        String?
+  source        ParseSource
+  providerLabel String
+  isActive      Boolean      @default(true)
+  actorUserId   String?
+  createdAt     DateTime     @default(now())
+
+  modifiedLectures Lecture[]         @relation("LectureLastDisruption")
+  proposalBatches  ProposalBatch[]
+  notices          StudentNotice[]
+  historyEntries   ActivityHistory[]
+
+  @@index([isActive, createdAt])
+  @@index([resourceType, resourceId])
+}
+
+model Lecture {
+  id                         String        @id
+  classId                    String
+  subject                    String
+  requiresLab                Boolean       @default(false)
+  startTime                  Int
+  endTime                    Int
+  facultyId                  String
+  roomId                     String
+  originalStartTime          Int
+  originalEndTime            Int
+  originalFacultyId          String
+  originalRoomId             String
+  status                     LectureStatus @default(UNCHANGED)
+  wasPreviouslyRepaired      Boolean       @default(false)
+  lastModifiedByDisruptionId String?
+  lastChangeReason           String?
+  /// Optional for future multi-day support; null in single-day MVP
+  dayOfWeek                  Int?
+  createdAt                  DateTime      @default(now())
+  updatedAt                  DateTime      @updatedAt
+
+  studentClass             StudentClass    @relation(fields: [classId], references: [id], onDelete: Restrict)
+  faculty                  Faculty         @relation(fields: [facultyId], references: [id], onDelete: Restrict)
+  room                     Room            @relation(fields: [roomId], references: [id], onDelete: Restrict)
+  lastModifiedByDisruption Disruption?     @relation("LectureLastDisruption", fields: [lastModifiedByDisruptionId], references: [id], onDelete: SetNull)
+  notices                  StudentNotice[]
+
+  @@index([classId])
+  @@index([facultyId])
+  @@index([roomId])
+  @@index([startTime, endTime])
+}
+
+model ProposalBatch {
+  id                String           @id @default(cuid())
+  disruptionId      String
+  baseConfigVersion Int
+  createdAt         DateTime         @default(now())
+  disruption        Disruption       @relation(fields: [disruptionId], references: [id], onDelete: Cascade)
+  options           ProposalOption[]
+
+  @@index([disruptionId])
+}
+
+model ProposalOption {
+  id                           String    @id @default(cuid())
+  batchId                      String
+  rank                         Int
+  score                        Float
+  reasonSummary                String
+  proposedLecturesJson         Json
+  changesJson                  Json
+  validationJson               Json
+  unresolvedLectureIds         String[]  @default([])
+  usedSecondaryDisplacement    Boolean   @default(false)
+  secondaryRelocatedLectureIds String[]  @default([])
+  isApplied                    Boolean   @default(false)
+  appliedAt                    DateTime?
+  createdAt                    DateTime  @default(now())
+
+  batch ProposalBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+
+  @@unique([batchId, rank])
+  @@index([batchId])
+}
+
+model StudentNotice {
+  id                String       @id @default(cuid())
+  disruptionId      String
+  lectureId         String
+  className         String
+  subject           String
+  status            NoticeStatus
+  originalTimeRange String
+  updatedTimeRange  String?
+  originalFaculty   String
+  updatedFaculty    String?
+  originalRoom      String
+  updatedRoom       String?
+  summaryText       String
+  copyText          String
+  isActive          Boolean      @default(true)
+  createdAt         DateTime     @default(now())
+
+  disruption Disruption @relation(fields: [disruptionId], references: [id], onDelete: Cascade)
+  lecture    Lecture    @relation(fields: [lectureId], references: [id], onDelete: Cascade)
+
+  @@index([isActive, createdAt])
+  @@index([className])
+  @@index([disruptionId])
+}
+
+model ActivityHistory {
+  id                 String           @id @default(cuid())
+  type               HistoryEventType
+  disruptionId       String?
+  proposalOptionId   String?
+  actorUserId        String?
+  rawMessage         String?
+  resourceSummary    String?
+  timeRange          String?
+  parseSource        ParseSource?
+  providerLabel      String?
+  affectedCount      Int              @default(0)
+  resolvedCount      Int              @default(0)
+  unresolvedCount    Int              @default(0)
+  changesSummary     String[]         @default([])
+  validationPassed   Boolean          @default(true)
+  snapshotBeforeJson Json?
+  snapshotAfterJson  Json?
+  undoneByEntryId    String?
+  createdAt          DateTime         @default(now())
+
+  disruption Disruption? @relation(fields: [disruptionId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+  @@index([type])
+}

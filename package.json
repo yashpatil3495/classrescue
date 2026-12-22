@@ -8,9 +8,19 @@
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test tests/*.test.ts"
+    "test": "tsx --test tests/*.test.ts",
+    "db:generate": "dotenv -e .env.local -- prisma generate",
+    "db:migrate": "dotenv -e .env.local -- prisma migrate dev",
+    "db:migrate:deploy": "dotenv -e .env.local -- prisma migrate deploy",
+    "db:status": "dotenv -e .env.local -- prisma migrate status",
+    "db:seed": "tsx prisma/seed.ts"
+  },
+  "prisma": {
+    "seed": "tsx prisma/seed.ts"
   },
   "dependencies": {
+    "@prisma/client": "^6.19.3",
+    "dotenv": "^16.6.1",
     "framer-motion": "^12.12.0",
     "lucide-react": "^0.511.0",
     "next": "^15.5.0",
@@ -23,8 +33,10 @@
     "@types/node": "^22.15.0",
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",
+    "dotenv-cli": "^8.0.0",
     "eslint": "^9.26.0",
     "eslint-config-next": "^15.5.0",
+    "prisma": "^6.19.3",
     "tailwindcss": "^4.1.0",
     "tsx": "^4.19.4",
     "typescript": "^5.8.3"
