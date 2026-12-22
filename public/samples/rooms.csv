@@ -1,0 +1,6 @@
+id,name,kind,aliases,is_originally_scheduled
+room-301,301,classroom,301|room 301|classroom 301|rm 301,true
+room-302,302,classroom,302|room 302|classroom 302|rm 302,true
+room-303,303,classroom,303|room 303|classroom 303|rm 303,false
+lab-1,Lab 1,lab,lab 1|lab1|laboratory 1|computer lab 1,false
+lab-2,Lab 2,lab,lab 2|lab2|laboratory 2|computer lab 2,true

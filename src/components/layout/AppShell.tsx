@@ -18,6 +18,7 @@ import {
   RotateCcw,
   ShieldCheck,
   Sparkles,
+  Upload,
   Users,
   X,
 } from "lucide-react";
@@ -36,6 +37,7 @@ const NAV_ITEMS: NavItem[] = [
   { href: "/rescue", label: "AI Rescue", icon: Sparkles },
   { href: "/resources", label: "Resources", icon: Users },
   { href: "/notices", label: "Student Notices", icon: Megaphone },
+  { href: "/import", label: "CSV Import", icon: Upload },
   { href: "/history", label: "Activity History", icon: History },
 ];
 

@@ -1,0 +1,5 @@
+id,name,aliases,qualified_subjects,is_originally_scheduled
+patil,Patil,patil|patil sir|prof patil|prof. patil,,true
+joshi,Joshi,joshi|joshi sir|prof joshi|prof. joshi,,true
+deshmukh,Deshmukh,deshmukh|deshmukh sir|prof deshmukh|prof. deshmukh,,false
+kulkarni,Kulkarni,kulkarni|kulkarni sir|kulkarni ma'am|kulkarni madam|prof kulkarni|prof. kulkarni,,true

@@ -1,0 +1,5 @@
+id,class_name,subject,requires_lab,start_time,end_time,faculty_id,room_id
+lec-sya-dsa,SY-A,DSA,false,10:00,11:00,patil,room-301
+lec-sya-dbms-lab,SY-A,DBMS Lab,true,11:00,12:00,kulkarni,lab-2
+lec-syb-dsa,SY-B,DSA,false,11:00,12:00,patil,room-302
+lec-syb-maths,SY-B,Maths,false,12:00,13:00,joshi,room-302

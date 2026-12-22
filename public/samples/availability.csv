@@ -1,0 +1,6 @@
+resource_type,resource_id,start_time,end_time
+faculty,joshi,10:00,12:00
+faculty,deshmukh,11:00,13:00
+faculty,kulkarni,12:00,13:00
+room,room-303,10:00,13:00
+room,lab-1,12:00,13:00
