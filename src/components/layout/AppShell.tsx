@@ -37,6 +37,7 @@ const NAV_ITEMS: NavItem[] = [
   { href: "/rescue", label: "AI Rescue", icon: Sparkles },
   { href: "/resources", label: "Resources", icon: Users },
   { href: "/notices", label: "Student Notices", icon: Megaphone },
+  { href: "/student", label: "Public Student View", icon: CalendarDays },
   { href: "/import", label: "CSV Import", icon: Upload },
   { href: "/history", label: "Activity History", icon: History },
 ];
@@ -59,6 +60,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
   const [resetting, setResetting] = useState(false);
+
+  // Public student page renders its own compact mobile-first layout without coordinator chrome
+  if (pathname.startsWith("/student")) {
+    return <>{children}</>;
+  }
 
   const renderBadgeCount = (href: string): number | null => {
     if (!hydrated) return null;
