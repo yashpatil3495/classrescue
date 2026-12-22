@@ -11,23 +11,15 @@ import React, {
 import type {
   ActivityHistoryEntry,
   AppState,
+  Disruption,
   Faculty,
-  RescueProposal,
+  Lecture,
   Room,
+  StudentNotice,
   TimetableConfig,
   ValidationResult,
 } from "@/types/domain";
-import {
-  createInitialAppState,
-  FACULTY_ROSTER,
-  ROOM_INVENTORY,
-  TIMETABLE_CONFIG,
-} from "@/data/seed";
-import { clearAppState, loadAppState, saveAppState } from "@/lib/storage";
-import {
-  applyRescueProposal,
-  type ApplyProposalResult,
-} from "@/lib/rescue-service";
+import { APP_STATE_VERSION, TIMETABLE_CONFIG } from "@/data/seed";
 import { validateTimetable } from "@/lib/validator";
 
 export interface DashboardMetrics {
@@ -40,9 +32,32 @@ export interface DashboardMetrics {
   unchangedLectures: number;
 }
 
+export interface ServerApplyResult {
+  ok: boolean;
+  error?: string;
+}
+
+interface StateApiResponse {
+  ok: boolean;
+  error?: string;
+  config: TimetableConfig;
+  configVersion: number;
+  faculty: Faculty[];
+  rooms: Room[];
+  classes: Array<{ id: string; name: string }>;
+  lectures: Lecture[];
+  activeDisruptions: Disruption[];
+  notices: StudentNotice[];
+  history: ActivityHistoryEntry[];
+  validation: ValidationResult;
+}
+
 interface AppStateContextValue {
   state: AppState;
   hydrated: boolean;
+  loading: boolean;
+  error: string | null;
+  configVersion: number;
   faculty: readonly Faculty[];
   rooms: readonly Room[];
   config: TimetableConfig;
@@ -53,28 +68,105 @@ interface AppStateContextValue {
   metrics: DashboardMetrics;
   liveValidation: ValidationResult;
   aiStatus: { configured: boolean; providerLabel: string } | null;
-  applyProposal: (proposal: RescueProposal) => ApplyProposalResult;
-  resetDemo: () => void;
+  refreshState: () => Promise<void>;
+  applyProposalOption: (optionId: string) => Promise<ServerApplyResult>;
+  resetDemo: () => Promise<ServerApplyResult>;
 }
+
+const EMPTY_STATE: AppState = {
+  version: APP_STATE_VERSION,
+  lectures: [],
+  activeDisruptions: [],
+  notices: [],
+  history: [],
+  lastUpdatedAt: new Date(0).toISOString(),
+};
 
 const AppStateContext = createContext<AppStateContextValue | null>(null);
 
 export function AppStateProvider({ children }: { children: React.ReactNode }) {
-  const [state, setState] = useState<AppState>(() => createInitialAppState());
+  const [state, setState] = useState<AppState>(EMPTY_STATE);
+  const [faculty, setFaculty] = useState<readonly Faculty[]>([]);
+  const [rooms, setRooms] = useState<readonly Room[]>([]);
+  const [config, setConfig] = useState<TimetableConfig>(TIMETABLE_CONFIG);
+  const [configVersion, setConfigVersion] = useState<number>(1);
+  const [serverValidation, setServerValidation] =
+    useState<ValidationResult | null>(null);
   const [hydrated, setHydrated] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [aiStatus, setAiStatus] = useState<{
     configured: boolean;
     providerLabel: string;
   } | null>(null);
 
-  // Active resource catalog — defaults to seed until DB-backed API replaces it in Step 1–2
-  const faculty = FACULTY_ROSTER;
-  const rooms = ROOM_INVENTORY;
-  const config = TIMETABLE_CONFIG;
+  const refreshState = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 15000);
+
+    try {
+      const res = await fetch("/api/state", {
+        cache: "no-store",
+        signal: controller.signal,
+      });
+      const json = (await res.json()) as StateApiResponse;
+      if (!res.ok || !json.ok) {
+        throw new Error(
+          json.error ?? `Server returned HTTP ${res.status} loading timetable.`
+        );
+      }
+
+      setState({
+        version: APP_STATE_VERSION,
+        lectures: json.lectures,
+        activeDisruptions: json.activeDisruptions,
+        notices: json.notices,
+        history: json.history,
+        lastUpdatedAt: new Date().toISOString(),
+      });
+      setFaculty(json.faculty);
+      setRooms(json.rooms);
+      setConfig(json.config);
+      setConfigVersion(json.configVersion);
+      setServerValidation(json.validation);
+      setHydrated(true);
+    } catch (err) {
+      const msg =
+        err instanceof DOMException && err.name === "AbortError"
+          ? "Database request timed out after 15 seconds. Please check connectivity and retry."
+          : err instanceof Error
+          ? err.message
+          : "Unable to reach the database server.";
+      setError(msg);
+      setHydrated(true);
+    } finally {
+      clearTimeout(timeout);
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshState();
+
+    fetch("/api/parse-disruption")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { configured?: boolean; providerLabel?: string } | null) => {
+        if (data && typeof data.configured === "boolean" && data.providerLabel) {
+          setAiStatus({
+            configured: data.configured,
+            providerLabel: data.providerLabel,
+          });
+        }
+      })
+      .catch(() => {
+        setAiStatus(null);
+      });
+  }, [refreshState]);
 
   const classNames = useMemo(
-    () =>
-      Array.from(new Set(state.lectures.map((l) => l.className))).sort(),
+    () => Array.from(new Set(state.lectures.map((l) => l.className))).sort(),
     [state.lectures]
   );
 
@@ -93,41 +185,21 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     [rooms]
   );
 
-  useEffect(() => {
-    const loaded = loadAppState();
-    setState(loaded);
-    setHydrated(true);
-
-    // Fetch server-side AI provider configuration status (no secrets exposed)
-    fetch("/api/parse-disruption")
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { configured?: boolean; providerLabel?: string } | null) => {
-        if (data && typeof data.configured === "boolean" && data.providerLabel) {
-          setAiStatus({
-            configured: data.configured,
-            providerLabel: data.providerLabel,
-          });
-        }
-      })
-      .catch(() => {
-        setAiStatus(null);
-      });
-  }, []);
-
-  useEffect(() => {
-    if (!hydrated) return;
-    saveAppState(state);
-  }, [state, hydrated]);
-
-  const liveValidation = useMemo(
-    () =>
-      validateTimetable(state.lectures, state.activeDisruptions, {
-        faculty,
-        rooms,
-        config,
-      }),
-    [state.lectures, state.activeDisruptions, faculty, rooms, config]
-  );
+  const liveValidation = useMemo<ValidationResult>(() => {
+    if (serverValidation) return serverValidation;
+    return validateTimetable(state.lectures, state.activeDisruptions, {
+      faculty,
+      rooms,
+      config,
+    });
+  }, [
+    serverValidation,
+    state.lectures,
+    state.activeDisruptions,
+    faculty,
+    rooms,
+    config,
+  ]);
 
   const metrics = useMemo<DashboardMetrics>(() => {
     const changed = state.lectures.filter((l) => l.status === "changed").length;
@@ -149,46 +221,67 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     };
   }, [state.lectures, state.activeDisruptions.length, liveValidation]);
 
-  const applyProposal = useCallback(
-    (proposal: RescueProposal): ApplyProposalResult => {
-      const result = applyRescueProposal(state, proposal, {
-        faculty,
-        rooms,
-        config,
-      });
-      if (result.ok && result.nextState) {
-        setState(result.nextState);
-        saveAppState(result.nextState);
+  const applyProposalOption = useCallback(
+    async (optionId: string): Promise<ServerApplyResult> => {
+      try {
+        const res = await fetch(
+          `/api/proposals/${encodeURIComponent(optionId)}/apply`,
+          {
+            method: "POST",
+          }
+        );
+        const json = (await res.json()) as { ok?: boolean; error?: string };
+        if (!res.ok || !json.ok) {
+          return {
+            ok: false,
+            error:
+              json.error ?? `Failed to apply proposal (HTTP ${res.status}).`,
+          };
+        }
+        await refreshState();
+        return { ok: true };
+      } catch (err) {
+        return {
+          ok: false,
+          error:
+            err instanceof Error
+              ? err.message
+              : "Network error while applying proposal.",
+        };
       }
-      return result;
     },
-    [state, faculty, rooms, config]
+    [refreshState]
   );
 
-  const resetDemo = useCallback(() => {
-    const resetEntry: ActivityHistoryEntry = {
-      id: `hist-reset-${Date.now()}`,
-      timestamp: new Date().toISOString(),
-      type: "demo_reset",
-      affectedCount: 0,
-      resolvedCount: 0,
-      unresolvedCount: 0,
-      changesSummary: ["Timetable, active disruptions, and notices reset to original seed state."],
-      validationPassed: true,
-    };
-    const fresh = clearAppState();
-    const withLog: AppState = {
-      ...fresh,
-      history: [resetEntry],
-    };
-    setState(withLog);
-    saveAppState(withLog);
-  }, []);
+  const resetDemo = useCallback(async (): Promise<ServerApplyResult> => {
+    setError(null);
+    try {
+      const res = await fetch("/api/demo/reset", { method: "POST" });
+      const json = (await res.json()) as { ok?: boolean; error?: string };
+      if (!res.ok || !json.ok) {
+        const msg = json.error ?? `Reset failed (HTTP ${res.status}).`;
+        setError(msg);
+        return { ok: false, error: msg };
+      }
+      await refreshState();
+      return { ok: true };
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : "Network error while resetting demo data.";
+      setError(msg);
+      return { ok: false, error: msg };
+    }
+  }, [refreshState]);
 
   const value = useMemo<AppStateContextValue>(
     () => ({
       state,
       hydrated,
+      loading,
+      error,
+      configVersion,
       faculty,
       rooms,
       config,
@@ -199,12 +292,16 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       metrics,
       liveValidation,
       aiStatus,
-      applyProposal,
+      refreshState,
+      applyProposalOption,
       resetDemo,
     }),
     [
       state,
       hydrated,
+      loading,
+      error,
+      configVersion,
       faculty,
       rooms,
       config,
@@ -215,7 +312,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       metrics,
       liveValidation,
       aiStatus,
-      applyProposal,
+      refreshState,
+      applyProposalOption,
       resetDemo,
     ]
   );

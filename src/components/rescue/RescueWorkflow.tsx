@@ -14,16 +14,24 @@ import {
   Sparkles,
 } from "lucide-react";
 import type {
-  Disruption,
   ParseDisruptionResponse,
   RescueProposal,
 } from "@/types/domain";
 import { EXAMPLE_DISRUPTION_MESSAGES } from "@/data/seed";
 import { formatTimeRange } from "@/lib/time";
-import { generateRescueProposal } from "@/lib/scheduler";
 import { useAppState } from "@/components/providers/AppStateProvider";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { DiffCard } from "@/components/rescue/DiffCard";
+
+interface ProposeApiResponse {
+  ok: boolean;
+  error?: string;
+  parse?: ParseDisruptionResponse;
+  batchId?: string | null;
+  optionId?: string | null;
+  baseConfigVersion?: number | null;
+  proposal?: RescueProposal | null;
+}
 
 interface RescueWorkflowProps {
   compact?: boolean;
@@ -34,20 +42,15 @@ export function RescueWorkflow({
   compact = false,
   onApplied,
 }: RescueWorkflowProps) {
-  const {
-    state,
-    faculty,
-    rooms,
-    config,
-    getFacultyName,
-    getRoomName,
-    applyProposal,
-  } = useAppState();
+  const { getFacultyName, getRoomName, applyProposalOption } = useAppState();
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
+  const [applying, setApplying] = useState(false);
   const [parseResult, setParseResult] =
     useState<ParseDisruptionResponse | null>(null);
   const [proposal, setProposal] = useState<RescueProposal | null>(null);
+  const [optionId, setOptionId] = useState<string | null>(null);
+  const [baseVersion, setBaseVersion] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [appliedSuccess, setAppliedSuccess] = useState<string | null>(null);
 
@@ -63,67 +66,43 @@ export function RescueWorkflow({
     setAppliedSuccess(null);
     setParseResult(null);
     setProposal(null);
+    setOptionId(null);
+    setBaseVersion(null);
 
     try {
-      const response = await fetch("/api/parse-disruption", {
+      const response = await fetch("/api/proposals", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ message: trimmed }),
       });
 
-      const data = (await response.json()) as ParseDisruptionResponse;
-      setParseResult(data);
+      const data = (await response.json()) as ProposeApiResponse;
+      if (data.parse) {
+        setParseResult(data.parse);
+      }
 
-      if (!data.ok) {
+      if (!response.ok || !data.ok) {
         setError(
-          data.error ?? "Unable to understand disruption message. Please revise."
+          data.error ?? "Unable to generate a rescue proposal. Please revise."
         );
         return;
       }
 
-      if (data.parsed.needsClarification) {
+      if (data.parse?.parsed.needsClarification) {
         return;
       }
 
-      if (
-        !data.parsed.resourceType ||
-        !data.parsed.resourceId ||
-        data.parsed.startTime === null ||
-        data.parsed.endTime === null
-      ) {
-        setError("Incomplete disruption data returned. Please clarify.");
+      if (!data.proposal || !data.optionId) {
+        setError("Server did not return a rescue proposal. Please retry.");
         return;
       }
 
-      const resourceName =
-        data.parsed.resourceType === "faculty"
-          ? getFacultyName(data.parsed.resourceId)
-          : getRoomName(data.parsed.resourceId);
-
-      const newDisruption: Disruption = {
-        id: `dis-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        rawMessage: trimmed,
-        resourceType: data.parsed.resourceType,
-        resourceId: data.parsed.resourceId,
-        resourceName,
-        startTime: data.parsed.startTime,
-        endTime: data.parsed.endTime,
-        reason: data.parsed.reason ?? trimmed,
-        source: data.source,
-        providerLabel: data.providerLabel,
-        createdAt: new Date().toISOString(),
-      };
-
-      const nextProposal = generateRescueProposal(
-        state.lectures,
-        state.activeDisruptions,
-        newDisruption,
-        { faculty, rooms, config }
-      );
-      setProposal(nextProposal);
+      setProposal(data.proposal);
+      setOptionId(data.optionId);
+      setBaseVersion(data.baseConfigVersion ?? null);
     } catch {
       setError(
-        "Failed to reach the parsing API route. Please check the server and retry."
+        "Failed to reach the server API or database. Please check connectivity and retry."
       );
     } finally {
       setLoading(false);
@@ -140,32 +119,41 @@ export function RescueWorkflow({
     void runRescue(example);
   };
 
-  const handleApply = () => {
-    if (!proposal) return;
+  const handleApply = async () => {
+    if (!proposal || !optionId) return;
+    setApplying(true);
     setError(null);
-    const result = applyProposal(proposal);
-    if (!result.ok) {
-      setError(result.error ?? "Failed to apply proposal.");
-      return;
-    }
+    try {
+      const result = await applyProposalOption(optionId);
+      if (!result.ok) {
+        setError(result.error ?? "Failed to apply proposal.");
+        return;
+      }
 
-    const changedCount = proposal.changes.filter(
-      (c) => c.outcome === "changed"
-    ).length;
-    const unresolvedCount = proposal.unresolvedLectureIds.length;
-    setAppliedSuccess(
-      `Applied disruption "${proposal.disruption.rawMessage}". ${changedCount} lecture(s) updated${
-        unresolvedCount > 0 ? `, ${unresolvedCount} marked unresolved` : ""
-      }. Student notices generated.`
-    );
-    setProposal(null);
-    setParseResult(null);
-    setInput("");
-    onApplied?.();
+      const changedCount = proposal.changes.filter(
+        (c) => c.outcome === "changed"
+      ).length;
+      const unresolvedCount = proposal.unresolvedLectureIds.length;
+      setAppliedSuccess(
+        `Applied disruption "${proposal.disruption.rawMessage}". ${changedCount} lecture(s) updated${
+          unresolvedCount > 0 ? `, ${unresolvedCount} marked unresolved` : ""
+        }. Student notices generated and saved to Postgres.`
+      );
+      setProposal(null);
+      setOptionId(null);
+      setBaseVersion(null);
+      setParseResult(null);
+      setInput("");
+      onApplied?.();
+    } finally {
+      setApplying(false);
+    }
   };
 
   const handleDiscard = () => {
     setProposal(null);
+    setOptionId(null);
+    setBaseVersion(null);
     setParseResult(null);
     setError(null);
   };
@@ -392,21 +380,36 @@ export function RescueWorkflow({
             </div>
 
             <div className="flex shrink-0 items-center gap-2">
+              {baseVersion !== null && (
+                <span className="hidden text-[11px] text-slate-400 tabular-nums sm:inline">
+                  Base v{baseVersion}
+                </span>
+              )}
               <button
                 type="button"
+                disabled={applying}
                 onClick={handleDiscard}
-                className="rounded-lg border border-[#d4d0c8] bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-stone-50 cursor-pointer"
+                className="rounded-lg border border-[#d4d0c8] bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-stone-50 disabled:opacity-50 cursor-pointer"
               >
                 Discard
               </button>
               <button
                 type="button"
-                disabled={proposal.validation.hasHardConflicts}
-                onClick={handleApply}
+                disabled={proposal.validation.hasHardConflicts || applying}
+                onClick={() => void handleApply()}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
               >
-                <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-                Apply Changes
+                {applying ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    Applying…
+                  </>
+                ) : (
+                  <>
+                    <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+                    Apply Changes
+                  </>
+                )}
               </button>
             </div>
           </div>

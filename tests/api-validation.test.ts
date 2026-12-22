@@ -23,10 +23,13 @@ import {
 import { POST as postRoom } from "../src/app/api/rooms/route";
 import { POST as postClass } from "../src/app/api/classes/route";
 import { POST as postLecture } from "../src/app/api/lectures/route";
-import { POST as postDisruption } from "../src/app/api/disruptions/route";
 import { POST as postProposal } from "../src/app/api/proposals/route";
-import { POST as postNotice } from "../src/app/api/notices/route";
-import { POST as postHistory } from "../src/app/api/history/route";
+import { POST as postApplyProposal } from "../src/app/api/proposals/[id]/apply/route";
+import { POST as postDemoReset } from "../src/app/api/demo/reset/route";
+import * as noticesRoute from "../src/app/api/notices/route";
+import * as historyRoute from "../src/app/api/history/route";
+import * as disruptionsRoute from "../src/app/api/disruptions/route";
+import * as disruptionByIdRoute from "../src/app/api/disruptions/[id]/route";
 import { POST as postParse } from "../src/app/api/parse-disruption/route";
 
 function withEnv(
@@ -97,31 +100,11 @@ describe("Step 2: API validation schemas & production write-API guard", () => {
             roomId: "room-301",
           })
         ),
-        postDisruption(
-          makeJsonReq({
-            rawMessage: "Patil sir is absent",
-            resourceType: "faculty",
-            resourceId: "patil",
-            startTime: 600,
-            endTime: 780,
-          })
-        ),
-        postProposal(makeJsonReq({ disruptionId: "dis-1" })),
-        postNotice(
-          makeJsonReq({
-            disruptionId: "dis-1",
-            lectureId: "lec-1",
-            className: "SY-A",
-            subject: "DSA",
-            status: "updated",
-            originalTimeRange: "10:00 AM–11:00 AM",
-            originalFaculty: "Patil",
-            originalRoom: "301",
-            summaryText: "Updated",
-            copyText: "NOTICE",
-          })
-        ),
-        postHistory(makeJsonReq({ type: "demo_reset" })),
+        postProposal(makeJsonReq({ message: "Patil sir is on leave after 11" })),
+        postApplyProposal(new Request("http://localhost:3000/api/proposals/opt-1/apply", { method: "POST" }), {
+          params: Promise.resolve({ id: "opt-1" }),
+        }),
+        postDemoReset(),
         postParse(makeJsonReq({ message: "Patil sir is absent" })),
       ];
 
@@ -278,6 +261,13 @@ describe("Step 2: API validation schemas & production write-API guard", () => {
         assert.doesNotMatch(status.providerLabel, /secret-model-name-123/);
       }
     );
+  });
+
+  it("direct client POST/PATCH routes for notices, history, and disruptions are removed", () => {
+    assert.equal("POST" in noticesRoute, false);
+    assert.equal("POST" in historyRoute, false);
+    assert.equal("POST" in disruptionsRoute, false);
+    assert.equal("PATCH" in disruptionByIdRoute, false);
   });
 
   it("toSlug normalizes identifiers safely", () => {

@@ -5,11 +5,14 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
 import {
+  AlertCircle,
   CalendarDays,
   History,
   LayoutDashboard,
+  Loader2,
   Megaphone,
   Menu,
+  RefreshCw,
   RotateCcw,
   ShieldCheck,
   Sparkles,
@@ -36,9 +39,20 @@ const NAV_ITEMS: NavItem[] = [
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const { metrics, state, aiStatus, resetDemo, hydrated } = useAppState();
+  const {
+    metrics,
+    state,
+    aiStatus,
+    resetDemo,
+    refreshState,
+    hydrated,
+    loading,
+    error,
+    configVersion,
+  } = useAppState();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
+  const [resetting, setResetting] = useState(false);
 
   const renderBadgeCount = (href: string): number | null => {
     if (!hydrated) return null;
@@ -252,28 +266,82 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         {/* Page Container */}
         <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
-          <motion.div
-            key={pathname}
-            initial={{ opacity: 0, y: 4 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.16, ease: "easeOut" }}
-          >
-            {children}
-          </motion.div>
+          {error && (
+            <div
+              role="alert"
+              className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-900"
+            >
+              <div className="flex items-start gap-2.5">
+                <AlertCircle
+                  className="mt-0.5 h-4 w-4 shrink-0 text-rose-600"
+                  aria-hidden="true"
+                />
+                <div>
+                  <p className="font-semibold">Unable to load live database state</p>
+                  <p className="mt-0.5 text-xs text-rose-700">{error}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => void refreshState()}
+                disabled={loading}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-rose-300 bg-white px-3 py-1.5 text-xs font-medium text-rose-800 hover:bg-rose-100 disabled:opacity-50 cursor-pointer"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`}
+                  aria-hidden="true"
+                />
+                Retry
+              </button>
+            </div>
+          )}
+
+          {loading && !hydrated ? (
+            <div
+              role="status"
+              className="flex min-h-[40vh] flex-col items-center justify-center gap-3 rounded-xl border border-[#e6e3dd] bg-white p-8 text-center"
+            >
+              <Loader2
+                className="h-6 w-6 animate-spin text-blue-600"
+                aria-hidden="true"
+              />
+              <div>
+                <p className="text-sm font-semibold text-slate-900">
+                  Loading timetable from database…
+                </p>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Connecting to Neon Postgres (first cold start may take a few seconds).
+                </p>
+              </div>
+            </div>
+          ) : (
+            <motion.div
+              key={pathname}
+              initial={{ opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.16, ease: "easeOut" }}
+            >
+              {children}
+            </motion.div>
+          )}
         </main>
       </div>
 
       <ConfirmDialog
         open={resetOpen}
         title="Reset demo data?"
-        description="This will restore the original 4-lecture timetable (SY-A & SY-B), clear all active disruptions, remove generated student notices, and log a reset entry in Activity History."
-        confirmLabel="Reset Demo"
+        description={`This will restore the original 4-lecture timetable (SY-A & SY-B), clear all active disruptions, deactivate generated student notices, increment schedule version (currently v${configVersion}), and log a reset entry in Activity History.`}
+        confirmLabel={resetting ? "Resetting…" : "Reset Demo"}
         destructive
-        onConfirm={() => {
-          resetDemo();
+        onConfirm={async () => {
+          setResetting(true);
+          await resetDemo();
+          setResetting(false);
           setResetOpen(false);
         }}
-        onCancel={() => setResetOpen(false)}
+        onCancel={() => {
+          if (!resetting) setResetOpen(false);
+        }}
       />
     </div>
   );
