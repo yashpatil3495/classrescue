@@ -1,0 +1,287 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { requireWriteAccess } from "../src/lib/api-guard";
+import {
+  classCreateSchema,
+  disruptionCreateSchema,
+  facultyCreateSchema,
+  facultyUpdateSchema,
+  historyCreateSchema,
+  lectureCreateSchema,
+  noticeCreateSchema,
+  parseDisruptionRequestSchema,
+  roomCreateSchema,
+  timeWindowSchema,
+  toSlug,
+} from "../src/lib/schemas";
+import { getAiProviderStatus } from "../src/lib/ai-adapter";
+import { POST as postFaculty } from "../src/app/api/faculty/route";
+import {
+  PATCH as patchFaculty,
+  DELETE as deleteFaculty,
+} from "../src/app/api/faculty/[id]/route";
+import { POST as postRoom } from "../src/app/api/rooms/route";
+import { POST as postClass } from "../src/app/api/classes/route";
+import { POST as postLecture } from "../src/app/api/lectures/route";
+import { POST as postDisruption } from "../src/app/api/disruptions/route";
+import { POST as postProposal } from "../src/app/api/proposals/route";
+import { POST as postNotice } from "../src/app/api/notices/route";
+import { POST as postHistory } from "../src/app/api/history/route";
+import { POST as postParse } from "../src/app/api/parse-disruption/route";
+
+function withEnv(
+  vars: Record<string, string | undefined>,
+  fn: () => Promise<void> | void
+) {
+  const prev: Record<string, string | undefined> = {};
+  for (const [k, v] of Object.entries(vars)) {
+    prev[k] = process.env[k];
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
+  const restore = () => {
+    for (const [k, v] of Object.entries(prev)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  };
+  const result = fn();
+  if (result && typeof (result as Promise<void>).then === "function") {
+    return (result as Promise<void>).finally(restore);
+  }
+  restore();
+  return undefined;
+}
+
+function makeJsonReq(body: unknown, method = "POST"): Request {
+  return new Request("http://localhost:3000/api/test", {
+    method,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+describe("Step 2: API validation schemas & production write-API guard", () => {
+  it("requireWriteAccess blocks writes with 403 in production and allows in dev/test", () => {
+    withEnv({ NODE_ENV: "production" }, () => {
+      const blocked = requireWriteAccess();
+      assert.ok(blocked);
+      assert.equal(blocked.status, 403);
+    });
+
+    withEnv({ NODE_ENV: "development" }, () => {
+      assert.equal(requireWriteAccess(), null);
+    });
+  });
+
+  it("all write API route handlers return 403 in production before touching DB", async () => {
+    await withEnv({ NODE_ENV: "production" }, async () => {
+      const checks = [
+        postFaculty(makeJsonReq({ name: "Test" })),
+        patchFaculty(makeJsonReq({ name: "Test" }, "PATCH"), {
+          params: Promise.resolve({ id: "patil" }),
+        }),
+        deleteFaculty(new Request("http://localhost:3000/api/faculty/patil", { method: "DELETE" }), {
+          params: Promise.resolve({ id: "patil" }),
+        }),
+        postRoom(makeJsonReq({ name: "404", kind: "classroom" })),
+        postClass(makeJsonReq({ name: "TY-A" })),
+        postLecture(
+          makeJsonReq({
+            className: "SY-A",
+            subject: "OS",
+            requiresLab: false,
+            startTime: 600,
+            endTime: 660,
+            facultyId: "patil",
+            roomId: "room-301",
+          })
+        ),
+        postDisruption(
+          makeJsonReq({
+            rawMessage: "Patil sir is absent",
+            resourceType: "faculty",
+            resourceId: "patil",
+            startTime: 600,
+            endTime: 780,
+          })
+        ),
+        postProposal(makeJsonReq({ disruptionId: "dis-1" })),
+        postNotice(
+          makeJsonReq({
+            disruptionId: "dis-1",
+            lectureId: "lec-1",
+            className: "SY-A",
+            subject: "DSA",
+            status: "updated",
+            originalTimeRange: "10:00 AM–11:00 AM",
+            originalFaculty: "Patil",
+            originalRoom: "301",
+            summaryText: "Updated",
+            copyText: "NOTICE",
+          })
+        ),
+        postHistory(makeJsonReq({ type: "demo_reset" })),
+        postParse(makeJsonReq({ message: "Patil sir is absent" })),
+      ];
+
+      for (const promise of checks) {
+        const res = await promise;
+        assert.equal(res.status, 403);
+        const json = (await res.json()) as { ok: boolean; error: string };
+        assert.equal(json.ok, false);
+        assert.match(json.error, /step 4/i);
+      }
+    });
+  });
+
+  it("route handlers reject malformed JSON and invalid Zod input with 400", async () => {
+    await withEnv({ NODE_ENV: "development" }, async () => {
+      const badJsonRes = await postFaculty(
+        new Request("http://localhost:3000/api/faculty", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: "{not json",
+        })
+      );
+      assert.equal(badJsonRes.status, 400);
+
+      const badWindowRes = await postLecture(
+        makeJsonReq({
+          className: "SY-A",
+          subject: "DSA",
+          requiresLab: false,
+          startTime: 720,
+          endTime: 660,
+          facultyId: "patil",
+          roomId: "room-301",
+        })
+      );
+      assert.equal(badWindowRes.status, 400);
+      const body = (await badWindowRes.json()) as {
+        ok: boolean;
+        issues: Array<{ path: string; message: string }>;
+      };
+      assert.equal(body.ok, false);
+      assert.ok(body.issues.length > 0);
+
+      const longMsgRes = await postParse(
+        makeJsonReq({ message: "x".repeat(501) })
+      );
+      assert.equal(longMsgRes.status, 400);
+    });
+  });
+
+  it("Zod schemas validate all entity payloads strictly", () => {
+    assert.equal(
+      timeWindowSchema.safeParse({ startTime: 600, endTime: 660 }).success,
+      true
+    );
+    assert.equal(
+      timeWindowSchema.safeParse({ startTime: 660, endTime: 660 }).success,
+      false
+    );
+    assert.equal(
+      timeWindowSchema.safeParse({ startTime: -5, endTime: 660 }).success,
+      false
+    );
+
+    assert.equal(
+      facultyCreateSchema.safeParse({ name: "Mehta", aliases: ["mehta sir"] })
+        .success,
+      true
+    );
+    assert.equal(facultyCreateSchema.safeParse({ name: "   " }).success, false);
+    assert.equal(
+      facultyCreateSchema.safeParse({ id: "bad id!", name: "Mehta" }).success,
+      false
+    );
+    assert.equal(facultyUpdateSchema.safeParse({}).success, false);
+
+    assert.equal(
+      roomCreateSchema.safeParse({ name: "Lab 3", kind: "lab" }).success,
+      true
+    );
+    assert.equal(
+      roomCreateSchema.safeParse({ name: "Lab 3", kind: "auditorium" }).success,
+      false
+    );
+
+    assert.equal(classCreateSchema.safeParse({ name: "TY-B" }).success, true);
+    assert.equal(classCreateSchema.safeParse({ name: "" }).success, false);
+
+    assert.equal(
+      lectureCreateSchema.safeParse({
+        className: "SY-A",
+        subject: "DBMS",
+        requiresLab: true,
+        startTime: 600,
+        endTime: 660,
+        facultyId: "kulkarni",
+        roomId: "lab-1",
+      }).success,
+      true
+    );
+    assert.equal(
+      disruptionCreateSchema.safeParse({
+        rawMessage: "Room 302 unavailable",
+        resourceType: "room",
+        resourceId: "room-302",
+        startTime: 720,
+        endTime: 660,
+      }).success,
+      false
+    );
+    assert.equal(
+      noticeCreateSchema.safeParse({
+        disruptionId: "d1",
+        lectureId: "l1",
+        className: "SY-A",
+        subject: "DSA",
+        status: "invalid_status",
+        originalTimeRange: "10–11",
+        originalFaculty: "Patil",
+        originalRoom: "301",
+        summaryText: "x",
+        copyText: "x",
+      }).success,
+      false
+    );
+    assert.equal(
+      historyCreateSchema.safeParse({ type: "demo_reset", affectedCount: -1 })
+        .success,
+      false
+    );
+    assert.equal(
+      parseDisruptionRequestSchema.safeParse({ message: "  " }).success,
+      false
+    );
+    assert.equal(
+      parseDisruptionRequestSchema.safeParse({ message: "a".repeat(501) })
+        .success,
+      false
+    );
+  });
+
+  it("getAiProviderStatus never discloses exact model name publicly", () => {
+    withEnv(
+      {
+        AI_PROVIDER: "openai-compatible",
+        AI_API_KEY: "dummy-not-a-real-key",
+        AI_API_URL: "https://example.invalid/v1/chat/completions",
+        AI_MODEL: "secret-model-name-123",
+      },
+      () => {
+        const status = getAiProviderStatus();
+        assert.equal(status.configured, true);
+        assert.equal(status.mode, "ai");
+        assert.doesNotMatch(status.providerLabel, /secret-model-name-123/);
+      }
+    );
+  });
+
+  it("toSlug normalizes identifiers safely", () => {
+    assert.equal(toSlug("SY-A Lab 1!"), "sy-a-lab-1");
+    assert.equal(toSlug("  Prof. Deshmukh  "), "prof-deshmukh");
+  });
+});

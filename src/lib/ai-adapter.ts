@@ -210,12 +210,13 @@ async function callConfiguredAiProvider(
       return text;
     }
 
-    // Gemini generateContent API
-    const sep = config.apiUrl.includes("?") ? "&" : "?";
-    const url = `${config.apiUrl}${sep}key=${encodeURIComponent(config.apiKey)}`;
-    const res = await fetch(url, {
+    // Gemini generateContent API — send API key via header instead of URL query string
+    const res = await fetch(config.apiUrl, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": config.apiKey,
+      },
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: systemPrompt }] },
         contents: [{ role: "user", parts: [{ text: message }] }],
@@ -301,17 +302,20 @@ export async function parseDisruptionMessage(
 
 export function getAiProviderStatus(): {
   configured: boolean;
+  mode: "ai" | "fallback";
   providerLabel: string;
 } {
   const aiConfig = readAiConfig();
   if (!aiConfig) {
     return {
       configured: false,
-      providerLabel: "Rule-based fallback (AI env vars not set)",
+      mode: "fallback",
+      providerLabel: "Rule-based fallback parser",
     };
   }
   return {
     configured: true,
-    providerLabel: `${aiConfig.provider} (${aiConfig.model})`,
+    mode: "ai",
+    providerLabel: "Configured AI provider",
   };
 }

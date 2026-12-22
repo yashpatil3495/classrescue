@@ -3,56 +3,41 @@ import {
   getAiProviderStatus,
   parseDisruptionMessage,
 } from "@/lib/ai-adapter";
+import {
+  formatZodError,
+  parseJsonBody,
+  requireWriteAccess,
+} from "@/lib/api-guard";
+import { loadCatalogFromDb } from "@/lib/repo";
+import { parseDisruptionRequestSchema } from "@/lib/schemas";
 
 export async function GET() {
   return NextResponse.json(getAiProviderStatus());
 }
 
 export async function POST(request: Request) {
-  try {
-    const body = (await request.json()) as { message?: unknown };
-    if (typeof body?.message !== "string") {
-      return NextResponse.json(
-        {
-          ok: false,
-          source: "fallback",
-          providerLabel: "Input validator",
-          error: "Request body must include a string 'message' field.",
-          parsed: {
-            resourceType: null,
-            resourceId: null,
-            startTime: null,
-            endTime: null,
-            needsClarification: true,
-            clarificationQuestion:
-              "Please describe which faculty member, classroom, or lab is unavailable and when.",
-          },
-          warnings: [],
-        },
-        { status: 400 }
-      );
-    }
+  const blocked = requireWriteAccess();
+  if (blocked) return blocked;
 
-    const result = await parseDisruptionMessage(body.message);
+  const body = await parseJsonBody(request);
+  if (!body.ok) return body.response;
+
+  const parsedInput = parseDisruptionRequestSchema.safeParse(body.data);
+  if (!parsedInput.success) {
+    return formatZodError(parsedInput.error);
+  }
+
+  try {
+    const catalog = await loadCatalogFromDb();
+    const result = await parseDisruptionMessage(parsedInput.data.message, {
+      faculty: catalog.faculty,
+      rooms: catalog.rooms,
+      config: catalog.config,
+    });
     return NextResponse.json(result, { status: 200 });
   } catch {
-    return NextResponse.json(
-      {
-        ok: false,
-        source: "fallback",
-        providerLabel: "Server API error",
-        error: "Unable to parse request payload as JSON.",
-        parsed: {
-          resourceType: null,
-          resourceId: null,
-          startTime: null,
-          endTime: null,
-          needsClarification: false,
-          clarificationQuestion: null,
-        },
-        warnings: [],
-      },
-      { status: 400 }
-    );
+    // If DB is temporarily unreachable, fall back safely to default parser context
+    const result = await parseDisruptionMessage(parsedInput.data.message);
+    return NextResponse.json(result, { status: 200 });
   }
 }
